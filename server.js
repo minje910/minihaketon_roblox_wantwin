@@ -6,8 +6,10 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 
 const CACHE_FILE = path.join(__dirname, 'cache.json');
-const CACHE_TTL_MS = 60 * 1000;            // 카탈로그 응답 캐시 1분
+const CACHE_TTL_MS = 5 * 60 * 1000;        // 카탈로그 응답 캐시 5분 (Roblox 429 완화)
 const HISTORY_KEEP_MS = 24 * 60 * 60 * 1000; // 24시간치 판매 히스토리 보관
+const PAGE_DELAY_MS = 800;                 // 페이지 사이 딜레이
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let cache = {
   items: null,
@@ -39,7 +41,9 @@ function saveHistory() {
 
 let xsrfToken = null;
 
-async function rfetch(url, opts = {}, _retried = false) {
+// 429 백오프 + CSRF 자동 재시도 헬퍼.
+// _retried: 0=초기, 1=CSRF 한번 시도함, 2~=429 백오프 횟수
+async function rfetch(url, opts = {}, _retried = 0, _rateRetries = 0) {
   const headers = {
     'Accept': 'application/json',
     'Content-Type': 'application/json',
@@ -51,14 +55,25 @@ async function rfetch(url, opts = {}, _retried = false) {
   }
   const res = await fetch(url, { ...opts, headers });
 
-  // Roblox 는 첫 POST 요청에 403 + 새로운 csrf 토큰을 응답 헤더로 보내줌
-  if (res.status === 403 && !_retried) {
+  // CSRF: 첫 POST 응답이 403 + x-csrf-token 헤더면 토큰 갱신 후 재시도
+  if (res.status === 403 && _retried === 0) {
     const newToken = res.headers.get('x-csrf-token');
     if (newToken) {
       xsrfToken = newToken;
-      return rfetch(url, opts, true);
+      return rfetch(url, opts, 1, _rateRetries);
     }
   }
+
+  // 429: Roblox 가 throttle 했을 때 점진 백오프(1.5s → 3s → 6s) 후 최대 3회 재시도
+  if (res.status === 429 && _rateRetries < 3) {
+    const wait = 1500 * Math.pow(2, _rateRetries);
+    const retryAfter = parseInt(res.headers.get('retry-after') || '0', 10) * 1000;
+    const delay = Math.max(wait, retryAfter);
+    console.warn(`[rfetch] 429 received, backing off ${delay}ms (attempt ${_rateRetries + 1}/3) :: ${url}`);
+    await sleep(delay);
+    return rfetch(url, opts, _retried, _rateRetries + 1);
+  }
+
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Roblox API ${res.status} ${url} :: ${text.slice(0, 200)}`);
@@ -68,15 +83,23 @@ async function rfetch(url, opts = {}, _retried = false) {
 
 // 1) 카탈로그에서 한정(Collectibles, Category=11) 목록을 가져옴
 //    Roblox 가 Category 이름 기반 조회를 막아놔서 숫자 ID 로 호출. SortType=3 = 베스트셀링.
+//    페이지 사이엔 딜레이를 주어 429 throttle 회피.
 async function fetchLimitedList(limit = 60) {
   const base = `https://catalog.roblox.com/v1/search/items?Category=11&Limit=30&SortType=3`;
   const first = await rfetch(base);
   let data = first.data || [];
   let nextCursor = first.nextPageCursor;
   while (data.length < limit && nextCursor) {
-    const more = await rfetch(`${base}&Cursor=${encodeURIComponent(nextCursor)}`);
-    data = data.concat(more.data || []);
-    nextCursor = more.nextPageCursor;
+    await sleep(PAGE_DELAY_MS);
+    try {
+      const more = await rfetch(`${base}&Cursor=${encodeURIComponent(nextCursor)}`);
+      data = data.concat(more.data || []);
+      nextCursor = more.nextPageCursor;
+    } catch (e) {
+      // 페이지 일부 실패해도 지금까지 모은 결과는 반환 (서비스 끊기지 않게)
+      console.warn('[fetchLimitedList] paging stopped early:', e.message);
+      break;
+    }
   }
   return data.slice(0, limit);
 }
@@ -355,19 +378,23 @@ async function buildDataset(limit = 60) {
     items.push(item);
   });
 
-  // 게임 카테고리에 한해 그룹 게임 정보 조회
-  await Promise.all(
-    items
-      .filter((it) => it.category === 'game' && it.creatorType === 'Group' && it.creatorTargetId)
-      .map(async (it) => {
-        const g = await fetchGroupTopGame(it.creatorTargetId);
-        if (g) {
-          it.gameVisits = g.visits || 0;
-          it.gameName = g.name;
-          if (g.universeId) it.gameUrl = `https://www.roblox.com/games/?Universe=${g.universeId}`;
-        }
-      })
+  // 게임 카테고리에 한해 그룹 게임 정보 조회 — 직렬 처리로 동시 요청 줄여 429 회피
+  const gameItems = items.filter(
+    (it) => it.category === 'game' && it.creatorType === 'Group' && it.creatorTargetId
   );
+  for (const it of gameItems) {
+    try {
+      const g = await fetchGroupTopGame(it.creatorTargetId);
+      if (g) {
+        it.gameVisits = g.visits || 0;
+        it.gameName = g.name;
+        if (g.universeId) it.gameUrl = `https://www.roblox.com/games/?Universe=${g.universeId}`;
+      }
+    } catch (e) {
+      console.warn('[group game lookup] skip:', it.creatorTargetId, e.message);
+    }
+    await sleep(150); // 호출 간 짧은 텀
+  }
 
   saveHistory();
   return buildScores(items);
@@ -466,17 +493,26 @@ app.get('/api/limited', async (req, res) => {
     cache = { items, fetchedAt: Date.now() };
     res.json({ items, fetchedAt: cache.fetchedAt, cached: false });
   } catch (e) {
-    console.error(e);
+    console.error('[/api/limited]', e.message);
     if (cache.items) {
-      // 실패해도 마지막 캐시는 보여주기
+      // 실패해도 마지막 캐시 (stale) 는 그대로 보여주기
       return res.status(200).json({
         items: cache.items,
         fetchedAt: cache.fetchedAt,
         cached: true,
+        stale: true,
         error: e.message,
       });
     }
-    res.status(500).json({ error: e.message });
+    // 콜드 스타트 + Roblox throttle: 빈 결과로 응답 (프론트엔드가 자동 재시도)
+    const isRateLimit = /429|too many/i.test(e.message);
+    res.status(isRateLimit ? 503 : 500).json({
+      items: [],
+      error: isRateLimit
+        ? 'Roblox API 일시 throttle 중. 잠시 후 자동으로 다시 시도됩니다.'
+        : e.message,
+      retryAfter: isRateLimit ? 30 : 0,
+    });
   }
 });
 
