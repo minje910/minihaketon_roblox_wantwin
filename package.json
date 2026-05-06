@@ -1,0 +1,16 @@
+{
+  "name": "roblox-limited-tracker",
+  "version": "1.0.0",
+  "description": "Roblox 한정 아이템 실시간 랭킹 트래커",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

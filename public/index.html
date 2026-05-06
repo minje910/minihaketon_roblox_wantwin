@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Roblox 한정 아이템 랭킹</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="hero">
+      <div class="hero-inner">
+        <div>
+          <h1>Roblox 한정 아이템 랭킹</h1>
+          <p class="sub">
+            <b>인기도(즐겨찾기·판매량·베스트셀링 순위, 게임 아이템은 게임 방문수 포함)</b>를 최우선으로,
+            가격 상승률을 가속도 시그널로 보조 가중치 합산해 정렬돼요.
+          </p>
+        </div>
+        <div class="controls">
+          <label class="filter">
+            <span>분류</span>
+            <select id="filter">
+              <option value="all">전체</option>
+              <option value="game">게임 내 아이템</option>
+              <option value="cosmetic">코스튬/스킨</option>
+            </select>
+          </label>
+          <label class="filter">
+            <span>언어</span>
+            <select id="lang-filter">
+              <option value="all">전체</option>
+              <option value="exclude-en">영문 제외</option>
+              <option value="ko">한국어만</option>
+              <option value="ja">일본어만</option>
+              <option value="zh">중국어만</option>
+              <option value="en">영어만</option>
+              <option value="other">기타 문자</option>
+            </select>
+          </label>
+          <label class="filter checkbox">
+            <input type="checkbox" id="hide-no-price" />
+            <span>0원 아이템 숨기기</span>
+          </label>
+          <label class="filter">
+            <span>자동 갱신</span>
+            <select id="refresh-interval">
+              <option value="10000">10초</option>
+              <option value="30000" selected>30초</option>
+              <option value="60000">1분</option>
+              <option value="300000">5분</option>
+              <option value="0">끔</option>
+            </select>
+          </label>
+          <button id="refresh" type="button">🔄 새로고침</button>
+        </div>
+      </div>
+      <div class="meta">
+        <span id="status">로딩 중…</span>
+        <span id="updated"></span>
+        <span id="countdown" class="countdown"></span>
+      </div>
+    </header>
+
+    <main>
+      <section class="game-search-section">
+        <div class="game-search-bar">
+          <h2>🎮 게임 시세 검색</h2>
+          <p class="game-search-help">
+            거래되는 게임 이름을 검색하세요. <b>Pet Simulator 99</b>는 인라인으로 RAP가 표시되고,
+            그 외 인기 거래 게임(킹피스/블록스 프루츠/MM2/어돕트미)은 외부 시세 사이트로 바로가기 버튼이 떠요.
+          </p>
+          <form id="game-search-form" autocomplete="off">
+            <input
+              type="text"
+              id="game-search-input"
+              placeholder="예: King Legacy, Blox Fruits, Pet Simulator 99..."
+            />
+            <button type="submit">검색</button>
+          </form>
+        </div>
+        <div id="game-results"></div>
+        <div id="game-items"></div>
+      </section>
+
+      <h2 class="list-title">🔥 한정 아이템 랭킹</h2>
+      <ol id="list" class="list"></ol>
+    </main>
+
+    <template id="row-tpl">
+      <li class="row">
+        <div class="rank"></div>
+        <img class="thumb" alt="" loading="lazy" />
+        <div class="info">
+          <div class="name"></div>
+          <div class="tags"></div>
+          <div class="stats"></div>
+          <div class="popularity-meter">
+            <span class="popularity-meter-label">인기도</span>
+            <div class="popularity-meter-bar">
+              <div class="popularity-meter-fill"></div>
+            </div>
+            <span class="popularity-meter-value">0</span>
+          </div>
+        </div>
+        <div class="score">
+          <div class="score-num"></div>
+          <div class="score-label">종합 점수</div>
+        </div>
+        <div class="actions">
+          <a class="btn btn-primary" target="_blank" rel="noopener">바로가기</a>
+          <a class="btn btn-ghost game-link" target="_blank" rel="noopener" hidden>게임으로</a>
+        </div>
+      </li>
+    </template>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
